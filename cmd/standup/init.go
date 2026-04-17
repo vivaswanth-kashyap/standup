@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/vivaswanth-kashyap/standup/internal/config"
 	"github.com/vivaswanth-kashyap/standup/internal/git"
-	"gopkg.in/yaml.v3"
 )
 
 var initCmd = &cobra.Command{
@@ -77,21 +76,67 @@ func runInit(in *os.File, out *os.File) error {
 		days = n
 	}
 
+	sumCfg := promptSummarizer(out, reader)
+
 	cfg := config.Config{
 		WatchedPaths: paths,
 		Author:       authorInput,
 		Days:         days,
+		Summarizer:   sumCfg,
 	}
-	data, err := yaml.Marshal(cfg)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := config.Save(cfg); err != nil {
 		return err
 	}
 
 	fmt.Fprintf(out, "\nWrote %s\n", path)
 	return nil
+}
+
+// promptSummarizer walks the user through configuring the optional LLM-backed
+// summary feature. Empty provider leaves the block off (feature disabled).
+func promptSummarizer(out *os.File, reader *bufio.Reader) config.SummarizerConfig {
+	fmt.Fprintln(out, "")
+	providerInput := prompt(out, reader, "LLM summaries? (ollama/anthropic/none) [none]: ")
+	provider := strings.ToLower(strings.TrimSpace(providerInput))
+	if provider == "" || provider == "none" {
+		return config.SummarizerConfig{}
+	}
+
+	sc := config.SummarizerConfig{Provider: provider}
+
+	switch provider {
+	case "ollama":
+		defaultModel := "qwen2.5:7b-instruct"
+		modelInput := prompt(out, reader, fmt.Sprintf("Model [%s]: ", defaultModel))
+		if modelInput == "" {
+			sc.Model = defaultModel
+		} else {
+			sc.Model = modelInput
+		}
+		sc.Endpoint = "http://localhost:11434"
+	case "anthropic":
+		defaultModel := "claude-haiku-4-5-20251001"
+		modelInput := prompt(out, reader, fmt.Sprintf("Model [%s]: ", defaultModel))
+		if modelInput == "" {
+			sc.Model = defaultModel
+		} else {
+			sc.Model = modelInput
+		}
+		keyEnv := prompt(out, reader, "API key env var [ANTHROPIC_API_KEY]: ")
+		if keyEnv != "" {
+			sc.APIKeyEnv = keyEnv
+		}
+		fmt.Fprintln(out, "Note: cloud summaries will ask once before sending diffs off-machine.")
+	default:
+		fmt.Fprintf(out, "Unknown provider %q — disabling summaries.\n", provider)
+		return config.SummarizerConfig{}
+	}
+
+	diffsInput := prompt(out, reader, "Include diffs in the prompt? (y/N) [y]: ")
+	diffs := strings.ToLower(strings.TrimSpace(diffsInput))
+	sc.IncludeDiffs = diffs == "" || diffs == "y" || diffs == "yes"
+
+	return sc
 }
 
 func prompt(out *os.File, r *bufio.Reader, label string) string {
