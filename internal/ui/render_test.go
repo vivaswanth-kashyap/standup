@@ -57,6 +57,32 @@ func TestRender_SingularSummary(t *testing.T) {
 	}
 }
 
+func TestRender_StripsEscapeSequences(t *testing.T) {
+	now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
+	repos := []git.Repo{{
+		Name:   "evil\x1brepo",
+		Branch: "main\r\nfake",
+		Commits: []git.Commit{{
+			Hash:      "x",
+			Message:   "safe\x1b[2Jinjected\x07",
+			Timestamp: now.Add(-5 * time.Minute),
+		}},
+	}}
+
+	out := Render(repos, now)
+
+	for _, banned := range []string{"\x1b", "\x07", "\r", "\n\nfake", "\x9b"} {
+		if strings.Contains(out, banned) {
+			t.Errorf("output still contains control byte %q\n--- full output ---\n%s", banned, out)
+		}
+	}
+	for _, want := range []string{"evilrepo", "mainfake", "safe[2Jinjected"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing sanitized substring %q\n--- full output ---\n%s", want, out)
+		}
+	}
+}
+
 func TestRelativeTime(t *testing.T) {
 	now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
 	cases := []struct {

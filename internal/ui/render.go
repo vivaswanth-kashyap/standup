@@ -61,19 +61,31 @@ func Render(repos []git.Repo, now time.Time) string {
 }
 
 func renderRepo(r git.Repo, now time.Time) string {
-	header := repoStyle.Render(r.Name)
+	header := repoStyle.Render(sanitize(r.Name))
 	if r.Branch != "" {
-		header += " " + branchStyle.Render("("+r.Branch+")")
+		header += " " + branchStyle.Render("("+sanitize(r.Branch)+")")
 	}
 
 	lines := []string{header}
 	for _, c := range r.Commits {
 		bullet := bulletStyle.Render("•")
 		rel := timeStyle.Render("[" + relativeTime(c.Timestamp, now) + "]")
-		msg := messageStyle.Render(c.Message)
+		msg := messageStyle.Render(sanitize(c.Message))
 		lines = append(lines, fmt.Sprintf("  %s %s %s", bullet, rel, msg))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// sanitize drops C0 control characters, DEL, and C1 controls so that terminal
+// escape sequences embedded in commit/branch/repo names — which git allows
+// without restriction — cannot redraw or spoof the user's terminal.
+func sanitize(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 func relativeTime(t, now time.Time) string {
