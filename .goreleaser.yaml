@@ -1,0 +1,63 @@
+version: 2
+
+project_name: standup
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: standup
+    main: ./
+    binary: standup
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: linux
+        goarch: arm64
+      - goos: windows
+        goarch: arm64
+    ldflags:
+      - -s -w
+      - -X github.com/vivaswanth-kashyap/standup/cmd/standup.version={{.Version}}
+      - -X github.com/vivaswanth-kashyap/standup/cmd/standup.commit={{.Commit}}
+      - -X github.com/vivaswanth-kashyap/standup/cmd/standup.date={{.Date}}
+
+archives:
+  - id: standup
+    formats: [tar.gz]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: "checksums.txt"
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+      - "Merge pull request"
+
+release:
+  github:
+    owner: vivaswanth-kashyap
+    name: standup
+  draft: false
+  prerelease: auto

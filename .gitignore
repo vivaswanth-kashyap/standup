@@ -1,0 +1,12 @@
+# Build artifacts
+/bin/
+/dist/
+/standup
+
+# Editor / tool directories
+.claude/
+.idea/
+.vscode/
+
+# OS cruft
+.DS_Store
