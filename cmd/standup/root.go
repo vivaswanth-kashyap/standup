@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -168,7 +170,7 @@ func buildReports(cmd *cobra.Command, cfg config.Config, repos []git.Repo, repoP
 	}
 
 	fmt.Fprintf(os.Stderr, "Summarizing %d %s...\n", len(inputs), plural(len(inputs), "repo", "repos"))
-	results := summarize.Run(context.Background(), s, inputs, maxPar, time.Duration(timeoutSec)*time.Second)
+	results := summarize.Run(cmd.Context(), s, inputs, maxPar, time.Duration(timeoutSec)*time.Second)
 
 	reports := make([]ui.RepoReport, len(repos))
 	for i, r := range repos {
@@ -191,7 +193,12 @@ func isCloudProvider(p string) bool {
 }
 
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
+	// Cancel the command context on Ctrl-C (SIGINT) or SIGTERM so in-flight
+	// summaries stop instead of running to their timeout.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := rootCmd.ExecuteContext(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

@@ -34,7 +34,12 @@ func (f *fakeSummarizer) Summarize(ctx context.Context, in RepoInput) (Summary, 
 	}
 	select {
 	case <-ctx.Done():
-		return Summary{}, ErrTimeout
+		// Mirror real providers: a deadline is a timeout, anything else
+		// (e.g. Ctrl-C) surfaces as the context's own error.
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return Summary{}, ErrTimeout
+		}
+		return Summary{}, ctx.Err()
 	case <-time.After(f.delay):
 	}
 	return Summary{Bullets: []string{"summarized " + in.Name}, Provider: "fake"}, nil
@@ -90,5 +95,28 @@ func TestRun_TimeoutPropagates(t *testing.T) {
 	got := Run(context.Background(), f, inputs, 1, 10*time.Millisecond)
 	if !errors.Is(got[0].Err, ErrTimeout) {
 		t.Errorf("expected ErrTimeout, got %v", got[0].Err)
+	}
+}
+
+func TestRun_CancelStopsInFlightWork(t *testing.T) {
+	f := &fakeSummarizer{delay: 5 * time.Second}
+	inputs := []RepoInput{{Name: "a"}, {Name: "b"}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+
+	start := time.Now()
+	// Generous per-call timeout: only the cancel should end these calls.
+	got := Run(ctx, f, inputs, 2, time.Minute)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("Run took %v after cancel; in-flight work was not stopped", elapsed)
+	}
+	for i, r := range got {
+		if !errors.Is(r.Err, context.Canceled) {
+			t.Errorf("result[%d].Err = %v, want context.Canceled", i, r.Err)
+		}
+		if errors.Is(r.Err, ErrTimeout) {
+			t.Errorf("result[%d] reported a timeout for a cancellation", i)
+		}
 	}
 }
