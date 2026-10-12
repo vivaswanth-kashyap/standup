@@ -14,6 +14,45 @@ import (
 	"github.com/vivaswanth-kashyap/standup/internal/config"
 )
 
+// These tests describe the Messages API wire format with their own small
+// structs on purpose: they must not depend on the production request/response
+// types, so they keep passing when the implementation is swapped for the SDK.
+//
+// System and message content are json.RawMessage because the wire format
+// allows either a string or an array of content blocks for both.
+type wireRequest struct {
+	Model     string          `json:"model"`
+	System    json.RawMessage `json:"system"`
+	MaxTokens int             `json:"max_tokens"`
+	Messages  []struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	} `json:"messages"`
+}
+
+type wireContentBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type wireResponse struct {
+	Content    []wireContentBlock `json:"content"`
+	StopReason string             `json:"stop_reason,omitempty"`
+}
+
+// writeWireResponse sends a 200 response containing a single text block.
+func writeWireResponse(t *testing.T, w http.ResponseWriter, text string) {
+	t.Helper()
+	w.Header().Set("content-type", "application/json")
+	err := json.NewEncoder(w).Encode(wireResponse{
+		Content:    []wireContentBlock{{Type: "text", Text: text}},
+		StopReason: "end_turn",
+	})
+	if err != nil {
+		t.Errorf("encoding response: %v", err)
+	}
+}
+
 func newTestAnthropic(t *testing.T, handler http.HandlerFunc) *anthropicClient {
 	t.Helper()
 	srv := httptest.NewServer(handler)
@@ -32,6 +71,9 @@ func newTestAnthropic(t *testing.T, handler http.HandlerFunc) *anthropicClient {
 
 func TestAnthropic_HappyPath(t *testing.T) {
 	c := newTestAnthropic(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
 		if r.URL.Path != "/v1/messages" {
 			t.Errorf("expected /v1/messages, got %s", r.URL.Path)
 		}
@@ -41,22 +83,23 @@ func TestAnthropic_HappyPath(t *testing.T) {
 		if r.Header.Get("anthropic-version") == "" {
 			t.Errorf("missing anthropic-version header")
 		}
-		var req anthropicReq
+		var req wireRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
 		if req.Model != "claude-test" {
 			t.Errorf("model not passed through: %q", req.Model)
 		}
-		if req.System == "" {
+		if req.MaxTokens != 512 {
+			t.Errorf("max_tokens = %d, want 512", req.MaxTokens)
+		}
+		if len(req.System) == 0 {
 			t.Errorf("system prompt empty")
 		}
-		_ = json.NewEncoder(w).Encode(anthropicResp{
-			Content: []anthropicRespContent{
-				{Type: "text", Text: "- Added feature\n- Fixed bug"},
-			},
-			StopReason: "end_turn",
-		})
+		if len(req.Messages) != 1 || req.Messages[0].Role != "user" || len(req.Messages[0].Content) == 0 {
+			t.Errorf("expected one non-empty user message, got %+v", req.Messages)
+		}
+		writeWireResponse(t, w, "- Added feature\n- Fixed bug")
 	})
 
 	sum, err := c.Summarize(context.Background(), RepoInput{
@@ -88,9 +131,7 @@ func TestAnthropic_CustomAPIKeyEnv(t *testing.T) {
 		if r.Header.Get("x-api-key") != "custom-key" {
 			t.Errorf("custom env not used; got key %q", r.Header.Get("x-api-key"))
 		}
-		_ = json.NewEncoder(w).Encode(anthropicResp{
-			Content: []anthropicRespContent{{Type: "text", Text: "- ok"}},
-		})
+		writeWireResponse(t, w, "- ok")
 	}))
 	defer srv.Close()
 
@@ -110,8 +151,10 @@ func TestAnthropic_CustomAPIKeyEnv(t *testing.T) {
 
 func TestAnthropic_APIError(t *testing.T) {
 	c := newTestAnthropic(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("content-type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(map[string]any{
+			"type":  "error",
 			"error": map[string]string{"type": "authentication_error", "message": "invalid api key"},
 		})
 	})
