@@ -5,7 +5,7 @@ basics for getting your change reviewed and merged.
 
 ## Prerequisites
 
-- Go 1.23 or newer
+- Go 1.24 or newer
 - `git`
 - [`golangci-lint`](https://golangci-lint.run/usage/install/) (for `make lint`)
 
