@@ -101,12 +101,14 @@ API keys are **never** read from config files — only from the env var named by
 2. Pull a model: `ollama pull qwen2.5:7b-instruct` (or `llama3.1:8b-instruct`).
 3. `standup init`, choose `ollama`, accept the defaults.
 
-Local runs on an 8B model with diffs take ~5–30s per repo on an Apple-silicon Mac. `standup` prints `Summarizing N repos…` to stderr while it waits.
+Local summaries typically take several seconds to tens of seconds per repo, depending on model and hardware. Adjust `timeout_seconds` if yours are slower. `standup` prints `Summarizing N repos…` to stderr while it waits.
 
 #### Anthropic (cloud)
 
 1. `export ANTHROPIC_API_KEY=sk-...` in your shell.
 2. `standup init`, choose `anthropic`.
+
+The Anthropic provider uses the official Go SDK with up to 2 retries on transient errors (such as 429, 5xx and connection errors). The per-repo timeout (`timeout_seconds`) still bounds the total time, including retries.
 
 #### Privacy: cloud + diffs
 
@@ -123,13 +125,19 @@ For CI / non-TTY use, set `STANDUP_ALLOW_CLOUD_DIFFS=1` or pass `--allow-cloud-d
 
 #### Failure handling
 
-Summarization never blocks the report. If the provider is offline, the context window is too small, or a call times out, that repo just renders:
+Summarization failures are non-fatal and never block the report. If the provider is offline, the context window is too small, or a call times out, that repo just renders:
 
 ```
 (summary unavailable: ollama offline — is `ollama serve` running?)
 ```
 
 …above its commit list, and the rest of the report continues.
+
+If diffs fail to fetch (with `include_diffs` on), a `warning: N diffs failed to fetch` line is printed to stderr. Those commits are summarized from their subjects alone, and the report still renders.
+
+#### Cancelling
+
+Press Ctrl-C while summaries are running to cancel them. In-flight calls stop right away, and the report still renders with what was collected: repos that finished keep their summaries, and the rest show `(summary unavailable: context canceled)`.
 
 ## Contributing
 
