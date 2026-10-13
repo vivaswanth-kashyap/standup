@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -87,8 +86,8 @@ func (c *ollamaClient) Summarize(ctx context.Context, in RepoInput) (Summary, er
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return Summary{}, ErrTimeout
+		if cerr := contextErr(ctx); cerr != nil {
+			return Summary{}, cerr
 		}
 		return Summary{}, fmt.Errorf("%w: %v", ErrProviderOffline, err)
 	}

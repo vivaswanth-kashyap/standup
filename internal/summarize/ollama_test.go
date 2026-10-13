@@ -88,7 +88,7 @@ func TestOllama_ConnectionRefused(t *testing.T) {
 	}
 }
 
-func TestOllama_PreCancelledContext(t *testing.T) {
+func TestOllama_CancelledContextReturnsCanceled(t *testing.T) {
 	// Use a pre-cancelled context to force an immediate error without the
 	// flaky http server cleanup that comes with a hanging handler.
 	c := newTestOllama(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -97,8 +97,23 @@ func TestOllama_PreCancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err := c.Summarize(ctx, RepoInput{Name: "x"})
-	if err == nil {
-		t.Fatalf("expected error from cancelled context, got nil")
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("expected context.Canceled, got %v", err)
+	}
+	if errors.Is(err, ErrProviderOffline) || errors.Is(err, ErrTimeout) {
+		t.Errorf("cancellation must not be reported as offline or timeout, got %v", err)
+	}
+}
+
+func TestOllama_TimeoutReturnsErrTimeout(t *testing.T) {
+	c := newTestOllama(t, func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := c.Summarize(ctx, RepoInput{Name: "x"})
+	if !errors.Is(err, ErrTimeout) {
+		t.Errorf("expected ErrTimeout, got %v", err)
 	}
 }
 

@@ -106,15 +106,21 @@ func (c *anthropicClient) Summarize(ctx context.Context, in RepoInput) (Summary,
 	}, nil
 }
 
-// mapCtxErr turns an SDK error into one of our sentinel errors.
+// mapCtxErr turns an SDK error into one of our sentinel errors:
 //
-// For now it keeps the pre-SDK behavior: a deadline is ErrTimeout, an API
-// error passes through (its message includes the status and API error text),
-// and any other failure is ErrProviderOffline. Cancellation handling and
-// friendlier API-error messages are added in the next commit.
-func mapCtxErr(_ context.Context, err error) error {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return ErrTimeout
+//   - the context hit its deadline: ErrTimeout
+//   - the context was cancelled: context.Canceled
+//   - the API answered with an error status: the *anthropic.Error as-is (its
+//     message includes the status and the API's error text)
+//   - anything else (connection refused, DNS, ...): ErrProviderOffline
+//
+// The context is checked first because it is the ground truth for "I stopped";
+// the SDK's error wrapping around it may change. This also matters with SDK
+// retries: when the deadline fires mid-backoff, the SDK returns a context
+// error, and it is reported as a timeout rather than a retry failure.
+func mapCtxErr(ctx context.Context, err error) error {
+	if cerr := contextErr(ctx); cerr != nil {
+		return cerr
 	}
 	var apierr *anthropic.Error
 	if errors.As(err, &apierr) {

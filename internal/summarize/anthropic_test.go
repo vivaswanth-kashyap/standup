@@ -8,8 +8,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/anthropics/anthropic-sdk-go"
 
 	"github.com/vivaswanth-kashyap/standup/internal/config"
 )
@@ -176,5 +179,121 @@ func TestAnthropic_DefaultModel(t *testing.T) {
 	}
 	if c.model != DefaultAnthropicModel {
 		t.Errorf("expected default model %q, got %q", DefaultAnthropicModel, c.model)
+	}
+}
+
+func TestAnthropic_TimeoutReturnsErrTimeout(t *testing.T) {
+	c := newTestAnthropic(t, func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	_, err := c.Summarize(ctx, RepoInput{Name: "r"})
+	if !errors.Is(err, ErrTimeout) {
+		t.Errorf("expected ErrTimeout, got %v", err)
+	}
+}
+
+func TestAnthropic_CancelledContextReturnsCanceled(t *testing.T) {
+	c := newTestAnthropic(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeWireResponse(t, w, "- never reached")
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := c.Summarize(ctx, RepoInput{Name: "r"})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("expected context.Canceled, got %v", err)
+	}
+	if errors.Is(err, ErrProviderOffline) || errors.Is(err, ErrTimeout) {
+		t.Errorf("cancellation must not be reported as offline or timeout, got %v", err)
+	}
+}
+
+func TestAnthropic_APIErrorPassesThrough(t *testing.T) {
+	var hits atomic.Int32
+	c := newTestAnthropic(t, func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("content-type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"type":  "error",
+			"error": map[string]string{"type": "invalid_request_error", "message": "max_tokens: too large"},
+		})
+	})
+
+	_, err := c.Summarize(context.Background(), RepoInput{Name: "r"})
+	var apierr *anthropic.Error
+	if !errors.As(err, &apierr) {
+		t.Fatalf("expected *anthropic.Error, got %T: %v", err, err)
+	}
+	if apierr.StatusCode != http.StatusBadRequest {
+		t.Errorf("StatusCode = %d, want 400", apierr.StatusCode)
+	}
+	if !strings.Contains(err.Error(), "max_tokens: too large") {
+		t.Errorf("expected API message in error, got %q", err.Error())
+	}
+	if errors.Is(err, ErrProviderOffline) {
+		t.Errorf("an API error is not an offline provider")
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("a 400 must not be retried; server hit %d times", n)
+	}
+}
+
+func TestAnthropic_RetryOn429Then200(t *testing.T) {
+	var hits atomic.Int32
+	c := newTestAnthropic(t, func(w http.ResponseWriter, _ *http.Request) {
+		if hits.Add(1) == 1 {
+			// Ask for a short wait so the test doesn't sit in SDK backoff.
+			w.Header().Set("retry-after-ms", "1")
+			w.Header().Set("content-type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"type":  "error",
+				"error": map[string]string{"type": "rate_limit_error", "message": "slow down"},
+			})
+			return
+		}
+		writeWireResponse(t, w, "- Recovered after retry")
+	})
+
+	sum, err := c.Summarize(context.Background(), RepoInput{Name: "r"})
+	if err != nil {
+		t.Fatalf("expected retry to succeed, got %v", err)
+	}
+	if len(sum.Bullets) != 1 {
+		t.Errorf("expected 1 bullet, got %v", sum.Bullets)
+	}
+	if n := hits.Load(); n < 2 {
+		t.Errorf("server hit %d times, want at least 2 (one retry)", n)
+	}
+}
+
+func TestAnthropic_RetryBoundByContextDeadline(t *testing.T) {
+	var hits atomic.Int32
+	c := newTestAnthropic(t, func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("content-type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"type":  "error",
+			"error": map[string]string{"type": "rate_limit_error", "message": "slow down"},
+		})
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err := c.Summarize(ctx, RepoInput{Name: "r"})
+	if !errors.Is(err, ErrTimeout) {
+		t.Errorf("expected ErrTimeout (deadline beats retries), got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("took %v; retries should not outlive the context deadline", elapsed)
+	}
+	if hits.Load() == 0 {
+		t.Errorf("server was never hit")
 	}
 }

@@ -74,6 +74,24 @@ var (
 	ErrContextExceeded = errors.New("context too large")
 )
 
+// contextErr reports why ctx stopped, in terms callers can act on: ErrTimeout
+// for a deadline, context.Canceled for a cancel (e.g. Ctrl-C). It returns nil
+// if ctx is still live, meaning a failure came from somewhere else.
+//
+// Providers check this before looking at the transport error: the context is
+// the ground truth for "I stopped", whereas how an HTTP client or SDK wraps
+// the resulting error can change between versions.
+func contextErr(ctx context.Context) error {
+	switch err := ctx.Err(); {
+	case errors.Is(err, context.DeadlineExceeded):
+		return ErrTimeout
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	default:
+		return nil
+	}
+}
+
 // Build returns a Summarizer from cfg. An empty or "none" provider yields the
 // noop summarizer along with ErrDisabled, so callers can distinguish
 // "deliberately off" from "misconfigured".
