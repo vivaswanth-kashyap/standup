@@ -15,12 +15,12 @@ import (
 // Adaptive colors: the first value is used on light terminals, the second on
 // dark. Picked so contrast stays readable on both without looking washed out.
 var (
-	accent    = lipgloss.AdaptiveColor{Light: "#6C3FD8", Dark: "#B39DFF"} // repo name
-	branchCol = lipgloss.AdaptiveColor{Light: "#0B7A75", Dark: "#5EEAD4"} // branch
-	bulletCol = lipgloss.AdaptiveColor{Light: "#B45309", Dark: "#FBBF24"} // bullets
-	timeCol   = lipgloss.AdaptiveColor{Light: "#525252", Dark: "#A3A3A3"} // timestamps
-	msgCol    = lipgloss.AdaptiveColor{Light: "#171717", Dark: "#F5F5F5"} // commit message
-	mutedCol  = lipgloss.AdaptiveColor{Light: "#737373", Dark: "#A3A3A3"} // summary / empty
+	accent     = lipgloss.AdaptiveColor{Light: "#6C3FD8", Dark: "#B39DFF"} // repo name
+	branchCol  = lipgloss.AdaptiveColor{Light: "#0B7A75", Dark: "#5EEAD4"} // branch
+	bulletCol  = lipgloss.AdaptiveColor{Light: "#B45309", Dark: "#FBBF24"} // bullets
+	timeCol    = lipgloss.AdaptiveColor{Light: "#525252", Dark: "#A3A3A3"} // timestamps
+	msgCol     = lipgloss.AdaptiveColor{Light: "#171717", Dark: "#F5F5F5"} // commit message
+	mutedCol   = lipgloss.AdaptiveColor{Light: "#737373", Dark: "#A3A3A3"} // summary / empty
 	summaryCol = lipgloss.AdaptiveColor{Light: "#1E40AF", Dark: "#93C5FD"} // summary bullets
 )
 

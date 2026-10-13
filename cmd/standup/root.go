@@ -18,13 +18,13 @@ import (
 )
 
 var (
-	days             int
-	path             string
-	author           string
-	summarizeFlag    bool
-	summarizerFlag   string
-	allowCloudDiffs  bool
-	formatFlag       string
+	days            int
+	path            string
+	author          string
+	summarizeFlag   bool
+	summarizerFlag  string
+	allowCloudDiffs bool
+	formatFlag      string
 )
 
 // Build metadata injected via -ldflags at release time.
