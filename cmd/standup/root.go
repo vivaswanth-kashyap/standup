@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -133,32 +134,8 @@ func buildReports(cmd *cobra.Command, cfg config.Config, repos []git.Repo, repoP
 		diffCap = 200
 	}
 
-	inputs := make([]summarize.RepoInput, len(repos))
-	for i, r := range repos {
-		commits := make([]summarize.CommitInput, len(r.Commits))
-		for j, c := range r.Commits {
-			ci := summarize.CommitInput{
-				Hash:      c.Hash,
-				Subject:   c.Message,
-				Timestamp: c.Timestamp,
-			}
-			if sumCfg.IncludeDiffs {
-				path := repoPaths[r.Name+c.Hash]
-				if path == "" {
-					path = r.Path
-				}
-				diff, truncated, derr := git.FetchDiff(path, c.Hash, diffCap)
-				if derr == nil {
-					ci.Diff = diff
-					ci.Truncated = truncated
-				}
-				// Diff errors are silent — the prompt still has the subject,
-				// and we don't want one bad commit to kill the whole summary.
-			}
-			commits[j] = ci
-		}
-		inputs[i] = summarize.RepoInput{Name: r.Name, Branch: r.Branch, Commits: commits}
-	}
+	inputs, failedDiffs := buildInputs(repos, repoPaths, sumCfg.IncludeDiffs, diffCap, git.FetchDiff)
+	warnFailedDiffs(os.Stderr, failedDiffs)
 
 	maxPar := sumCfg.MaxParallel
 	if maxPar < 1 {
@@ -177,6 +154,53 @@ func buildReports(cmd *cobra.Command, cfg config.Config, repos []git.Repo, repoP
 		reports[i] = ui.RepoReport{Repo: r, Summary: results[i].Summary, Err: results[i].Err}
 	}
 	return reports
+}
+
+// diffFetcher matches git.FetchDiff; buildInputs takes it as a parameter so
+// tests can substitute a fake.
+type diffFetcher func(repoPath, hash string, lineCap int) (string, bool, error)
+
+// buildInputs converts collected repos into summarizer inputs, attaching a
+// per-commit diff when includeDiffs is set. A diff that fails to fetch is not
+// fatal — that commit keeps its subject and just has no diff — but it is
+// counted so the caller can tell the user diffs were missing.
+func buildInputs(repos []git.Repo, repoPaths map[string]string, includeDiffs bool, diffCap int, fetch diffFetcher) ([]summarize.RepoInput, int) {
+	failed := 0
+	inputs := make([]summarize.RepoInput, len(repos))
+	for i, r := range repos {
+		commits := make([]summarize.CommitInput, len(r.Commits))
+		for j, c := range r.Commits {
+			ci := summarize.CommitInput{
+				Hash:      c.Hash,
+				Subject:   c.Message,
+				Timestamp: c.Timestamp,
+			}
+			if includeDiffs {
+				path := repoPaths[r.Name+c.Hash]
+				if path == "" {
+					path = r.Path
+				}
+				diff, truncated, err := fetch(path, c.Hash, diffCap)
+				if err != nil {
+					failed++
+				} else {
+					ci.Diff = diff
+					ci.Truncated = truncated
+				}
+			}
+			commits[j] = ci
+		}
+		inputs[i] = summarize.RepoInput{Name: r.Name, Branch: r.Branch, Commits: commits}
+	}
+	return inputs, failed
+}
+
+// warnFailedDiffs tells the user (on stderr, so piped output stays clean) that
+// some diffs were left out of the summaries. It prints nothing for zero.
+func warnFailedDiffs(w io.Writer, failed int) {
+	if failed > 0 {
+		fmt.Fprintf(w, "warning: %d diffs failed to fetch\n", failed)
+	}
 }
 
 func plural(n int, singular, pluralForm string) string {
